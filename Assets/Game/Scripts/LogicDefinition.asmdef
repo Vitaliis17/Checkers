@@ -3,6 +3,7 @@
     "rootNamespace": "",
     "references": [
         "InputActionDefinition",
+        "Checkers.Core",
         "Unity.InputSystem",
         "R3.Unity",
         "Zenject"
