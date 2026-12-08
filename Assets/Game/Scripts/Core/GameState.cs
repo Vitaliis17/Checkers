@@ -1,4 +1,3 @@
-using System;
 using Zenject;
 
 public class GameState : IInitializable
@@ -7,13 +6,12 @@ public class GameState : IInitializable
     public Side SideToMove { get; private set; }
 
     [Inject]
-    public GameState(Board board) : this(board, Side.White)
+    public GameState(Board board, Side sideToMove = Side.White)
     {
-    }
+        if (board == null)
+            return;
 
-    private GameState(Board board, Side sideToMove)
-    {
-        Board = board ?? throw new ArgumentNullException(nameof(board));
+        Board = board;
         SideToMove = sideToMove;
     }
 
@@ -22,13 +20,17 @@ public class GameState : IInitializable
 
     public void Reset()
     {
-        Board.SetInitialPosition();
+        Board.ResetPositions();
+
         SideToMove = Side.White;
     }
 
-    public void AdvanceTurn()
-        => SideToMove = SideToMove == Side.White ? Side.Black : Side.White;
+    internal void Restore(Board board, Side sideToMove)
+    {
+        Board.CopyFrom(board);
+        SideToMove = sideToMove;
+    }
 
-    public GameState Clone()
-        => new GameState(Board.Clone(), SideToMove);
+    public void MakeTurn()
+        => SideToMove = SideToMove == Side.White ? Side.Black : Side.White;
 }

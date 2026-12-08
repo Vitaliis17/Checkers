@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Checkers.AI;
 using R3;
 using UnityEngine;
 using Zenject;
@@ -8,7 +9,8 @@ public class CheckersView : ITickable, IInitializable, IDisposable
 {
     private readonly List<Position> _selectedPath = new List<Position>();
     private GameSession _session;
-    private RandomBot _bot;
+    private CheckersBot _bot;
+    private string _chosenBotExplanation;
     private CheckersContainer _checkers;
     private IHaveCellPositionEvent _cellEvent;
     private Transform _whiteTeam;
@@ -22,10 +24,11 @@ public class CheckersView : ITickable, IInitializable, IDisposable
 
     public bool IsPaused => _isPaused;
     public bool NeedsRoute { get; private set; }
+    public string BotNotice { get; private set; }
     public bool CanUndo => _animatedMove == null && _session.MoveCount > 0;
 
     [Inject]
-    private void Construct(GameSession session, RandomBot bot, CheckersContainer checkers,
+    private void Construct(GameSession session, CheckersBot bot, CheckersContainer checkers,
         IHaveCellPositionEvent cellEvent)
     {
         _session = session;
@@ -69,12 +72,25 @@ public class CheckersView : ITickable, IInitializable, IDisposable
             return;
 
         _botTime -= Time.unscaledDeltaTime;
-        if (_botTime <= 0f)
-            StartMove(_bot.ChooseMove(_session.LegalMoves));
+        if (_botTime <= 0f && _session.LegalMoves.Count > 0)
+        {
+            Board board = _session.GameState.Board;
+            Move move = _bot.ChooseMove(board, _session.LegalMoves, out _chosenBotExplanation);
+            BotNotice = null;
+            StartMove(move);
+        }
+    }
+
+    private void ResetBotTurn()
+    {
+        _chosenBotExplanation = null;
+        BotNotice = null;
+        _botTime = 0.25f;
     }
 
     public void Restart()
     {
+        ResetBotTurn();
         _session.Reset();
         _animatedMove = null;
         _isPaused = false;
@@ -90,6 +106,7 @@ public class CheckersView : ITickable, IInitializable, IDisposable
         if (CanUndo == false)
             return;
 
+        ResetBotTurn();
         _session.UndoMove();
         if (_session.GameState.SideToMove == Side.Black)
             _session.UndoMove();
@@ -165,7 +182,7 @@ public class CheckersView : ITickable, IInitializable, IDisposable
 
         Position position = _checkers.GetPosition(cell);
         Board board = _session.GameState.Board;
-        if (board.IsPlayable(position) == false)
+        if (board.IsPlayableCell(position) == false)
             return;
 
         if (_selectedPath.Count > 0 && TrySelectDestination(position))
@@ -247,7 +264,10 @@ public class CheckersView : ITickable, IInitializable, IDisposable
         int lastStep = _animatedMove.Path.Count - 1;
         if (_animationTime >= lastStep)
         {
-            _session.TryApplyMove(_animatedMove.Path);
+            if (_session.TryApplyMove(_animatedMove.Path) && _chosenBotExplanation != null)
+                BotNotice = CloudMoveProtocol.FormatMoveNotice(_animatedMove, _chosenBotExplanation);
+
+            _chosenBotExplanation = null;
             _checkers.Sync(_session.GameState.Board);
             _animatedMove = null;
             _botTime = 0.25f;

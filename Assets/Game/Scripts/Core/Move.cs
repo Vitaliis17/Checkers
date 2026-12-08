@@ -14,6 +14,14 @@ public class Move
         ResultPiece = resultPiece;
     }
 
+    internal void ApplyTo(Board board)
+    {
+        board.SetPiece(Path[0], null);
+        foreach (Position capture in Captures)
+            board.SetPiece(capture, null);
+        board.SetPiece(Path[Path.Count - 1], ResultPiece);
+    }
+
     public bool Matches(IReadOnlyList<Position> path)
     {
         if (path == null || path.Count != Path.Count)

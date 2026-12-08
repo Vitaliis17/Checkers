@@ -5,6 +5,8 @@
         "InputActionDefinition",
         "Checkers.Core",
         "Unity.InputSystem",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
         "R3.Unity",
         "Zenject"
     ],

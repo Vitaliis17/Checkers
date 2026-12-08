@@ -17,12 +17,26 @@ public class CheckersRules
                 continue;
 
             List<Position> path = new List<Position> { start };
-            FindCaptures(searchBoard, piece.Value, path, new List<Position>(), captures);
+            List<Move> pieceCaptures = new List<Move>();
+            FindCaptures(searchBoard, piece.Value, path, new List<Position>(), pieceCaptures);
+            AddLongestCaptures(pieceCaptures, captures);
             if (captures.Count == 0)
                 FindQuietMoves(board, start, piece.Value, moves);
         }
 
         return (captures.Count > 0 ? captures : moves).AsReadOnly();
+    }
+
+    private void AddLongestCaptures(List<Move> pieceCaptures, List<Move> captures)
+    {
+        int longest = 0;
+        foreach (Move move in pieceCaptures)
+            if (move.Captures.Count > longest)
+                longest = move.Captures.Count;
+
+        foreach (Move move in pieceCaptures)
+            if (move.Captures.Count == longest)
+                captures.Add(move);
     }
 
     internal Piece Promote(Piece piece, Position landing)
@@ -62,7 +76,7 @@ public class CheckersRules
             while (piece.Kind == PieceKind.King && board.IsEmpty(victim))
                 victim = Offset(victim, columnStep, rowStep);
 
-            if (board.Contains(victim) == false || captures.Contains(victim))
+            if (board.IsContainCell(victim) == false || captures.Contains(victim))
                 continue;
             Piece? occupant = board.GetPiece(victim);
             if (occupant.HasValue == false || occupant.Value.Side == piece.Side)

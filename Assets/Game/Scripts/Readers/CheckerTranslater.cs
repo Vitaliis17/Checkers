@@ -10,6 +10,7 @@ public class CheckerTranslater : IInitializable, IDisposable, IHaveCellPositionE
     [Inject] private ICellConverter _cellConverter;
     [Inject] private IRayConverter _rayConverter;
     [Inject] private Tilemap _map;
+    [Inject] private MoveHistoryPanel _historyPanel;
 
     private IDisposable _disposable;
     private Subject<Vector3Int> _selectedCellPosition;
@@ -34,6 +35,9 @@ public class CheckerTranslater : IInitializable, IDisposable, IHaveCellPositionE
 
     private void Translate(Vector2 pixelPosition)
     {
+        if (_historyPanel.BlocksPointer(pixelPosition))
+            return;
+
         Ray ray = _rayConverter.ScreenPointToCell(pixelPosition);
         if (_boardPlane.Raycast(ray, out float distance) == false)
             return;

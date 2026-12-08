@@ -6,9 +6,22 @@ public class GameSession : IInitializable
 {
     private readonly GameState _gameState;
     private readonly CheckersRules _rules;
+    private readonly IActiveGameStore _store;
+    private readonly ActiveGameSnapshot _snapshot;
+    private readonly List<SavedMove> _moveHistory = new List<SavedMove>();
     private readonly Stack<Board> _previousBoards = new Stack<Board>();
     private readonly List<string> _positions = new List<string>();
     private readonly List<int> _kingTurns = new List<int>();
+
+    private Board _initialBoard;
+    private Side _initialSide;
+    private bool _canSave = true;
+    private bool _archivePending;
+
+    public Guid GameId { get; private set; }
+    public IReadOnlyList<SavedMove> MoveHistory => _moveHistory;
+    public IReadOnlyList<ActiveGameSave> ReadArchive()
+        => _store.ReadArchive();
 
     public GameState GameState => _gameState;
     public IReadOnlyList<Move> LegalMoves { get; private set; } = Array.Empty<Move>();
@@ -18,18 +31,132 @@ public class GameSession : IInitializable
     public int MoveCount => _previousBoards.Count;
 
     [Inject]
-    public GameSession(GameState gameState, CheckersRules rules)
+    public GameSession(GameState gameState, CheckersRules rules, IActiveGameStore store, ActiveGameSnapshot snapshot)
     {
         _gameState = gameState;
         _rules = rules;
+        _store = store;
+        _snapshot = snapshot;
+    }
+
+    public bool HasResumableSave()
+    {
+        GameSession preview = new GameSession(new GameState(new Board()), _rules, _store, _snapshot);
+        if (!preview.TryRestore(_store.Read()))
+            return false;
+
+        if (preview.IsGameOver)
+        {
+            preview.SaveProgress();
+            return false;
+        }
+
+        return true;
+    }
+
+    public bool PrepareNewGame()
+    {
+        if (!TryRestore(_store.Read()))
+            return _store.PreserveInvalid();
+
+        if (IsGameOver)
+        {
+            SaveProgress();
+            if (_archivePending)
+                return false;
+        }
+
+        return _store.Delete();
     }
 
     public void Initialize()
-        => Reset();
+    {
+        ActiveGameSave save = _store.Read();
+        if (!TryRestore(save))
+        {
+            _canSave = _store.PreserveInvalid();
+            StartNewGame();
+            return;
+        }
+
+        if (save.version == 1 || IsGameOver)
+            SaveProgress();
+    }
 
     public void Reset()
     {
+        if (_archivePending)
+        {
+            SaveProgress();
+            if (_archivePending)
+                return;
+        }
+
+        if (_canSave)
+            _store.Delete();
+        else
+            _canSave = _store.PreserveInvalid();
+
+        StartNewGame();
+    }
+
+    private void StartNewGame()
+    {
+        GameId = Guid.NewGuid();
         _gameState.Reset();
+        _initialBoard = _gameState.Board.Clone();
+        _initialSide = _gameState.SideToMove;
+        _archivePending = false;
+        _moveHistory.Clear();
+        ResetPositionHistory();
+    }
+
+    private bool TryRestore(ActiveGameSave save)
+    {
+        if (!_snapshot.TryRead(save, out Guid gameId, out Board initial, out Board expected))
+            return false;
+
+        Side initialSide = save.version == 1 ? Side.White : (Side)(save.initialSideToMove - 1);
+        GameState replayState = new GameState(new Board());
+        replayState.Restore(initial, initialSide);
+        GameSession replay = new GameSession(replayState, _rules, _store, _snapshot);
+        replay.ResetPositionHistory();
+
+        foreach (SavedMove recorded in save.moves)
+        {
+            if (!_snapshot.TryDecodePath(recorded, out Position[] path) || !replay.ApplyMove(path, false))
+                return false;
+
+            SavedMove actual = replay._moveHistory[replay._moveHistory.Count - 1];
+            if (!_snapshot.MatchesMove(recorded, actual, save.version == 1))
+                return false;
+        }
+
+        if (save.sideToMove != (int)replayState.SideToMove + 1 || save.result != replay.GetResultCode() ||
+            !_snapshot.MatchesBoard(expected, replayState.Board))
+            return false;
+
+        GameId = gameId;
+        _initialBoard = initial;
+        _initialSide = initialSide;
+        _gameState.Restore(replayState.Board, replayState.SideToMove);
+        _moveHistory.Clear();
+        _moveHistory.AddRange(replay._moveHistory);
+        _positions.Clear();
+        _positions.AddRange(replay._positions);
+        _kingTurns.Clear();
+        _kingTurns.AddRange(replay._kingTurns);
+        _previousBoards.Clear();
+        Board[] previousBoards = replay._previousBoards.ToArray();
+        for (int index = previousBoards.Length - 1; index >= 0; index--)
+            _previousBoards.Push(previousBoards[index]);
+
+        UpdateResult();
+        return true;
+    }
+
+    private void ResetPositionHistory()
+    {
         _previousBoards.Clear();
         _positions.Clear();
         _kingTurns.Clear();
@@ -39,6 +166,9 @@ public class GameSession : IInitializable
     }
 
     public bool TryApplyMove(IReadOnlyList<Position> path)
+        => ApplyMove(path, true);
+
+    private bool ApplyMove(IReadOnlyList<Position> path, bool save)
     {
         if (IsGameOver)
             return false;
@@ -55,15 +185,15 @@ public class GameSession : IInitializable
                 ? _kingTurns[_kingTurns.Count - 1] + 1 : 0;
 
             _previousBoards.Push(board.Clone());
-            board.SetPiece(start, null);
-            foreach (Position capture in move.Captures)
-                board.SetPiece(capture, null);
-            board.SetPiece(move.Path[move.Path.Count - 1], move.ResultPiece);
+            _moveHistory.Add(_snapshot.RecordMove(_moveHistory.Count + 1, _gameState.SideToMove, piece, move));
+            move.ApplyTo(board);
 
-            _gameState.AdvanceTurn();
+            _gameState.MakeTurn();
             _positions.Add(GetPositionKey());
             _kingTurns.Add(kingTurns);
             UpdateResult();
+            if (save)
+                SaveProgress();
             return true;
         }
 
@@ -76,12 +206,35 @@ public class GameSession : IInitializable
             return false;
 
         _gameState.Board.CopyFrom(_previousBoards.Pop());
-        _gameState.AdvanceTurn();
+        _moveHistory.RemoveAt(_moveHistory.Count - 1);
+        _gameState.MakeTurn();
         _positions.RemoveAt(_positions.Count - 1);
         _kingTurns.RemoveAt(_kingTurns.Count - 1);
         UpdateResult();
+        SaveProgress();
         return true;
     }
+
+    private void SaveProgress()
+    {
+        if (!_canSave)
+            return;
+
+        ActiveGameSave save = _snapshot.Create(GameId, _initialBoard, _initialSide, _gameState, _moveHistory, GetResultCode());
+        _archivePending = IsGameOver;
+        _store.Write(save);
+        if (!_archivePending)
+            return;
+
+        if (!_store.Archive(save))
+            return;
+
+        _archivePending = false;
+        _store.Delete();
+    }
+
+    private int GetResultCode()
+        => IsDraw ? 3 : Winner.HasValue ? (int)Winner.Value + 1 : 0;
 
     private void UpdateResult()
     {
