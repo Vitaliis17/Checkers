@@ -26,6 +26,25 @@ public class CheckersView : ITickable, IInitializable, IDisposable
     public bool NeedsRoute { get; private set; }
     public string BotNotice { get; private set; }
     public bool CanUndo => _animatedMove == null && _session.MoveCount > 0;
+    internal bool CanPlay => !_isPaused && _animatedMove == null && !_session.IsGameOver &&
+        _session.GameState.SideToMove == Side.White;
+
+    internal bool TryPlay(IReadOnlyList<Position> path)
+    {
+        if (!CanPlay)
+            return false;
+
+        foreach (Move move in _session.LegalMoves)
+        {
+            if (move.Matches(path))
+            {
+                StartMove(move);
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     [Inject]
     private void Construct(GameSession session, CheckersBot bot, CheckersContainer checkers,
@@ -177,7 +196,7 @@ public class CheckersView : ITickable, IInitializable, IDisposable
 
     private void SelectCell(Vector3Int cell)
     {
-        if (_isPaused || _animatedMove != null || _session.IsGameOver || _session.GameState.SideToMove != Side.White)
+        if (!CanPlay)
             return;
 
         Position position = _checkers.GetPosition(cell);

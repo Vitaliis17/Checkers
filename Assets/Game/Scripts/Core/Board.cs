@@ -10,9 +10,6 @@ public class Board
     public Board()
         => _cells = new Piece?[_size, _size];
 
-    private Board(Piece?[,] cells)
-        => _cells = cells;
-
     public void ResetPositions()
     {
         Array.Clear(_cells, 0, _cells.Length);
@@ -59,8 +56,17 @@ public class Board
     }
 
     public Board Clone()
-        => new Board((Piece?[,])_cells.Clone());
+    {
+        var copy = new Board();
+        copy.CopyFrom(this);
+        return copy;
+    }
 
     public void CopyFrom(Board board)
-        => Array.Copy(board._cells, _cells, _cells.Length);
+    {
+        // Keep nullable cells typed when copying the board on IL2CPP.
+        for (int row = 0; row < _size; row++)
+        for (int column = 0; column < _size; column++)
+            _cells[column, row] = board._cells[column, row];
+    }
 }

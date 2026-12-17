@@ -23,6 +23,9 @@ public class CheckersOverlay : MonoBehaviour, IInitializable, IDisposable
     private IDisposable _pointerSubscription;
 
     private GameHud _hud;
+#if UNITY_WEBGL && !UNITY_EDITOR
+    private WebVoiceInput _voiceInput;
+#endif
 
     [Inject]
     private void Construct(CheckersView view, GameSession session, CheckersContainer checkers,
@@ -45,13 +48,24 @@ public class CheckersOverlay : MonoBehaviour, IInitializable, IDisposable
         _hud?.Dispose();
     }
 
-    private void OnDisable() => _hud?.Hide();
+    private void OnDisable()
+    {
+        _hud?.Hide();
+#if UNITY_WEBGL && !UNITY_EDITOR
+        _voiceInput?.Dispose();
+        _voiceInput = null;
+#endif
+    }
 
     private void LateUpdate()
     {
         if (_session == null)
             return;
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+        _voiceInput ??= new WebVoiceInput(_view, _session);
+        _voiceInput.Update();
+#endif
         _hud ??= new GameHud(transform, "Game overlay", 100);
         _hud.Begin();
         if (_session.IsGameOver)
